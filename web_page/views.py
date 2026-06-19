@@ -289,13 +289,34 @@ def _build_lab_export_pdf(lab: dict, form_fields: list[dict], result_items: list
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-    font_path = '/System/Library/Fonts/Supplemental/Arial.ttf'
-    bold_font_path = '/System/Library/Fonts/Supplemental/Arial Bold.ttf'
-    try:
-        pdfmetrics.registerFont(TTFont('ExportArial', font_path))
-        pdfmetrics.registerFont(TTFont('ExportArialBold', bold_font_path))
-    except Exception:
-        pass
+    base_font = 'Helvetica'
+    bold_font = 'Helvetica-Bold'
+    font_candidates = (
+        (
+            '/System/Library/Fonts/Supplemental/Arial.ttf',
+            '/System/Library/Fonts/Supplemental/Arial Bold.ttf',
+        ),
+        (
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+            '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+        ),
+        (
+            '/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf',
+            '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf',
+        ),
+    )
+    for index, (font_path, bold_font_path) in enumerate(font_candidates):
+        candidate_base_font = f'ExportSans{index}'
+        candidate_bold_font = f'ExportSansBold{index}'
+        try:
+            pdfmetrics.registerFont(TTFont(candidate_base_font, font_path))
+            pdfmetrics.registerFont(TTFont(candidate_bold_font, bold_font_path))
+        except Exception:
+            continue
+
+        base_font = candidate_base_font
+        bold_font = candidate_bold_font
+        break
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -308,8 +329,6 @@ def _build_lab_export_pdf(lab: dict, form_fields: list[dict], result_items: list
     )
 
     styles = getSampleStyleSheet()
-    base_font = 'ExportArial'
-    bold_font = 'ExportArialBold'
     title_style = ParagraphStyle(
         'ExportTitle',
         parent=styles['Title'],
@@ -867,8 +886,10 @@ def _build_lab3_graph_data(coating: str, tool_material: str, processed_material:
     c_values = [min_c + i * step for i in range(points_count)]
 
     tc_coeffs = LAB3_TC_COEFFS[coating][tool_material][alloying_element]
-    # map processed_material to keys used in LAB3_J_COEFFS: '30XGSA' and '12X18N10T'
-    proc_key = '30XGSA' if processed_material == '30ХГСА' else '12X18N10T'
+    proc_key = {
+        '30ХГСА': '30XGSA',
+        '12Х18Н10Т': '12X18N10T',
+    }[processed_material]
     j_coeffs = LAB3_J_COEFFS[proc_key][coating][tool_material][alloying_element]
 
     return {
@@ -1753,17 +1774,11 @@ def _build_lab6_mode1_graph_data(coating: str, tool_material: str, alloying_elem
         step = (max_c - min_c) / (points_count - 1)
         c_values = [round(min_c + i * step, 4) for i in range(points_count)]
 
-    def safe_coeffs(store, coating, tool, element):
-        try:
-            return store[coating][tool][element]
-        except Exception:
-            return [0, 0, 0, 0]
-
-    qn_coeffs = safe_coeffs(LAB6_QN_COEFFS, coating, tool_material, alloying_element)
-    qf_coeffs = safe_coeffs(LAB6_QF_COEFFS, coating, tool_material, alloying_element)
-    sigma_n_coeffs = safe_coeffs(LAB6_SIGMA_N_COEFFS, coating, tool_material, alloying_element)
-    tau_f_coeffs = safe_coeffs(LAB6_TAU_F_COEFFS, coating, tool_material, alloying_element)
-    sigma_max_coeffs = safe_coeffs(LAB6_SIGMA_MAX_COEFFS, coating, tool_material, alloying_element)
+    qn_coeffs = LAB6_QN_COEFFS[coating][tool_material][alloying_element]
+    qf_coeffs = LAB6_QF_COEFFS[coating][tool_material][alloying_element]
+    sigma_n_coeffs = LAB6_SIGMA_N_COEFFS[coating][tool_material][alloying_element]
+    tau_f_coeffs = LAB6_TAU_F_COEFFS[coating][tool_material][alloying_element]
+    sigma_max_coeffs = LAB6_SIGMA_MAX_COEFFS[coating][tool_material][alloying_element]
 
     qn_values = [_cubic_model(c, qn_coeffs) for c in c_values]
     qf_values = [_cubic_model(c, qf_coeffs) for c in c_values]
@@ -2655,6 +2670,23 @@ def lab_page(request, lab_id: int):
                 except KeyError:
                     error_message = 'Для выбранной комбинации отсутствуют коэффициенты расчета.'
 
+        if error_message is None and selected_mode == mode2_name:
+            coating = form_values.get('composition_coating', '')
+            coating_results = LAB2_COMPOSITION_RESULTS.get(coating)
+
+            if not coating:
+                error_message = 'Выберите покрытие.'
+            elif coating_results is None:
+                error_message = 'Для выбранного покрытия отсутствуют данные расчета.'
+            else:
+                calculated_results = {
+                    'микротвердость Hµ, ГПа': coating_results['hmu'],
+                    'модуль упругости E, ГПа': coating_results['e'],
+                    'трещиностойкость KICП, МПа·м^1/2': coating_results['kicp'],
+                    'коэффициент отслоения K0': coating_results['k0'],
+                }
+                graph_data = _build_lab2_mode2_chart_data()
+
     if request.method == 'POST' and lab_id == 3:
         for field in lab.get('form_fields', []):
             name = field.get('name')
@@ -2670,8 +2702,8 @@ def lab_page(request, lab_id: int):
             error_message = 'Выберите износостойкое покрытие.'
         elif not tool_material:
             error_message = 'Выберите инструментальный материал.'
-        elif not processed_material:
-            error_message = 'Выберите обрабатываемый материал.'
+        elif processed_material not in ('30ХГСА', '12Х18Н10Т'):
+            error_message = 'Выберите корректный обрабатываемый материал.'
         elif not alloying_element:
             error_message = 'Выберите легирующий элемент.'
         else:
@@ -2703,7 +2735,10 @@ def lab_page(request, lab_id: int):
                 tc_coeffs = LAB3_TC_COEFFS[coating][tool_material][alloying_element]
                 tc_value = _cubic_model(content_value, tc_coeffs)
 
-                proc_key = '30XGSA' if processed_material == '30ХГСА' else '12X18N10T'
+                proc_key = {
+                    '30ХГСА': '30XGSA',
+                    '12Х18Н10Т': '12X18N10T',
+                }[processed_material]
                 j_coeffs = LAB3_J_COEFFS[proc_key][coating][tool_material][alloying_element]
                 j_value = _cubic_model(content_value, j_coeffs)
 
@@ -2995,12 +3030,14 @@ def lab_page(request, lab_id: int):
 
             if not coating or coating not in ('TiAlMe2N', 'TiZrMe2N', 'TiSiMe2N'):
                 error_message = 'Выберите корректное износостойкое покрытие.'
-            elif not tool_material:
-                error_message = 'Выберите инструментальный материал.'
+            elif tool_material not in ('МК8', 'Р6М5К5'):
+                error_message = 'Выберите корректный инструментальный материал.'
             elif processed != '30ХГСА':
                 error_message = 'Выберите обрабатываемый материал 30ХГСА.'
             elif not alloying_element:
                 error_message = 'Выберите легирующий элемент.'
+            elif alloying_element not in lab.get('alloying_by_coating', {}).get(coating, []):
+                error_message = 'Выбранный легирующий элемент недоступен для указанного покрытия.'
 
             content_value = None
             if error_message is None:
@@ -3019,40 +3056,30 @@ def lab_page(request, lab_id: int):
                         error_message = f'Содержание легирующего элемента должно быть в диапазоне {min_value:.2f}-{max_value:.2f} %.'
 
             if error_message is None:
-                # retrieve coefficients safely (missing -> zeros)
-                def sc(store, coating, tool, elem):
-                    try:
-                        return store[coating][tool][elem]
-                    except Exception:
-                        return [0, 0, 0, 0]
+                try:
+                    qn_c = LAB6_QN_COEFFS[coating][tool_material][alloying_element]
+                    qf_c = LAB6_QF_COEFFS[coating][tool_material][alloying_element]
+                    sigma_n_c = LAB6_SIGMA_N_COEFFS[coating][tool_material][alloying_element]
+                    tau_f_c = LAB6_TAU_F_COEFFS[coating][tool_material][alloying_element]
+                    sigma_max_c = LAB6_SIGMA_MAX_COEFFS[coating][tool_material][alloying_element]
 
-                qn_c = sc(LAB6_QN_COEFFS, coating, tool_material, alloying_element)
-                qf_c = sc(LAB6_QF_COEFFS, coating, tool_material, alloying_element)
-                sigma_n_c = sc(LAB6_SIGMA_N_COEFFS, coating, tool_material, alloying_element)
-                tau_f_c = sc(LAB6_TAU_F_COEFFS, coating, tool_material, alloying_element)
-                sigma_max_c = sc(LAB6_SIGMA_MAX_COEFFS, coating, tool_material, alloying_element)
+                    calculated_results = {
+                        '_mode': 'mode1',
+                        'qN': _cubic_model(content_value, qn_c),
+                        'qF': _cubic_model(content_value, qf_c),
+                        'sigmaN': _cubic_model(content_value, sigma_n_c),
+                        'tauF': _cubic_model(content_value, tau_f_c),
+                        'sigmaMax': _cubic_model(content_value, sigma_max_c),
+                    }
 
-                qn_value = _cubic_model(content_value, qn_c)
-                qf_value = _cubic_model(content_value, qf_c)
-                sigma_n_value = _cubic_model(content_value, sigma_n_c)
-                tau_f_value = _cubic_model(content_value, tau_f_c)
-                sigma_max_value = _cubic_model(content_value, sigma_max_c)
-
-                calculated_results = {
-                    '_mode': 'mode1',
-                    'qN': qn_value,
-                    'qF': qf_value,
-                    'sigmaN': sigma_n_value,
-                    'tauF': tau_f_value,
-                    'sigmaMax': sigma_max_value,
-                }
-
-                graph_data = _build_lab6_mode1_graph_data(
-                    coating=coating,
-                    tool_material=tool_material,
-                    alloying_element=alloying_element,
-                    content_range=lab['content_ranges'][coating][alloying_element],
-                )
+                    graph_data = _build_lab6_mode1_graph_data(
+                        coating=coating,
+                        tool_material=tool_material,
+                        alloying_element=alloying_element,
+                        content_range=lab['content_ranges'][coating][alloying_element],
+                    )
+                except KeyError:
+                    error_message = 'Для выбранной комбинации отсутствуют коэффициенты расчета.'
 
         # Mode 2: влияние состава покрытия (сравнение покрытий для выбранного материала инструмента)
         if error_message is None and selected_mode == mode2_name:
@@ -3071,6 +3098,8 @@ def lab_page(request, lab_id: int):
                 comp_data = LAB6_COMPOSITION_DATA.get(tool_material, {})
                 if not comp_data:
                     error_message = 'Нет данных по составам для выбранного материала инструмента.'
+                elif stress_coating not in comp_data:
+                    error_message = 'Выбранное покрытие недоступно для указанного материала инструмента.'
                 else:
                     labels = list(comp_data.keys())
                     sigma1_values = [comp_data[k]['sigma1'] for k in labels]
@@ -3080,10 +3109,10 @@ def lab_page(request, lab_id: int):
 
                     calculated_results = {
                         '_mode': 'mode2',
-                        'sigma1': comp_data.get(stress_coating, {}).get("sigma1", 0),
-                        'sigma_ost': comp_data.get(stress_coating, {}).get("sigma_ost", 0),
-                        'sigma_t': comp_data.get(stress_coating, {}).get("sigma_t", 0),
-                        'sigma_sum': comp_data.get(stress_coating, {}).get("sigma_sum", 0),
+                        'sigma1': comp_data[stress_coating]["sigma1"],
+                        'sigma_ost': comp_data[stress_coating]["sigma_ost"],
+                        'sigma_t': comp_data[stress_coating]["sigma_t"],
+                        'sigma_sum': comp_data[stress_coating]["sigma_sum"],
                     }
 
                     graph_data = {
