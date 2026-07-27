@@ -21,6 +21,21 @@ env = environ.Env(
     ALLOWED_HOSTS=(list, []),
     LDAP_ADMIN_LOGIN=(str, ""),
     LDAP_ADMIN_PASSWORD=(str, ""),
+    INSTITUTION_AUTH_ENABLED=(bool, False),
+    INSTITUTION_AUTH_TYPE=(str, "ldap"),
+    INSTITUTION_LDAP_URL=(str, ""),
+    INSTITUTION_LDAP_START_TLS=(bool, False),
+    INSTITUTION_LDAP_BIND_DN=(str, ""),
+    INSTITUTION_LDAP_BIND_PASSWORD=(str, ""),
+    INSTITUTION_LDAP_USER_DN_TEMPLATE=(str, ""),
+    INSTITUTION_LDAP_SEARCH_BASE=(str, ""),
+    INSTITUTION_LDAP_SEARCH_FILTER_ADDITIONAL=(str, ""),
+    INSTITUTION_LDAP_USERNAME_ATTR=(str, "uid"),
+    INSTITUTION_LDAP_EMAIL_ATTR=(str, "mail"),
+    INSTITUTION_LDAP_FULL_NAME_ATTR=(str, "cn"),
+    INSTITUTION_LDAP_GROUP_ATTR=(str, ""),
+    INSTITUTION_LDAP_TEACHER_GROUP_VALUE=(str, ""),
+    INSTITUTION_LDAP_SAVE_LOGIN_PASSWORD=(bool, False),
 )
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -57,18 +72,31 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'django_jenkins',
     'web_page'
 ]
 
 AUTH_USER_MODEL = "web_page.User"
 LOGIN_URL = "/login"
+AUTHENTICATION_BACKENDS = [
+    "web_page.auth_backends.InstitutionAuthBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
 
-JENKINS_TASKS = ['django_jenkins.tasks.run_pylint',
-                 'django_jenkins.tasks.run_pep8',
-                 'django_jenkins.tasks.run_pyflakes',
-                 'django_jenkins.tasks.with_coverage',
-                 'django_jenkins.tasks.django_tests',]
+INSTITUTION_AUTH_ENABLED = env("INSTITUTION_AUTH_ENABLED")
+INSTITUTION_AUTH_TYPE = env("INSTITUTION_AUTH_TYPE")
+INSTITUTION_LDAP_URL = env("INSTITUTION_LDAP_URL")
+INSTITUTION_LDAP_START_TLS = env("INSTITUTION_LDAP_START_TLS")
+INSTITUTION_LDAP_BIND_DN = env("INSTITUTION_LDAP_BIND_DN")
+INSTITUTION_LDAP_BIND_PASSWORD = env("INSTITUTION_LDAP_BIND_PASSWORD")
+INSTITUTION_LDAP_USER_DN_TEMPLATE = env("INSTITUTION_LDAP_USER_DN_TEMPLATE")
+INSTITUTION_LDAP_SEARCH_BASE = env("INSTITUTION_LDAP_SEARCH_BASE")
+INSTITUTION_LDAP_SEARCH_FILTER_ADDITIONAL = env("INSTITUTION_LDAP_SEARCH_FILTER_ADDITIONAL")
+INSTITUTION_LDAP_USERNAME_ATTR = env("INSTITUTION_LDAP_USERNAME_ATTR")
+INSTITUTION_LDAP_EMAIL_ATTR = env("INSTITUTION_LDAP_EMAIL_ATTR")
+INSTITUTION_LDAP_FULL_NAME_ATTR = env("INSTITUTION_LDAP_FULL_NAME_ATTR")
+INSTITUTION_LDAP_GROUP_ATTR = env("INSTITUTION_LDAP_GROUP_ATTR")
+INSTITUTION_LDAP_TEACHER_GROUP_VALUE = env("INSTITUTION_LDAP_TEACHER_GROUP_VALUE")
+INSTITUTION_LDAP_SAVE_LOGIN_PASSWORD = env("INSTITUTION_LDAP_SAVE_LOGIN_PASSWORD")
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -154,5 +182,3 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'static_media/')
 # https://docs.djangoproject.com/en/4.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-

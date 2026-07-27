@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="d-flex mb-3 justify-content-between align-items-start gap-3">
+  <span class="d-inline-block fw-bold h5 mb-0">Прогресс группы {{ group.name }}</span>
+  <div class="d-flex gap-2">
+    <a href="{% url 'group_page' group_id=group.id %}" class="btn btn-outline-secondary btn-sm text-nowrap">Редактировать состав</a>
+    <a href="{% url 'groups_list' %}" class="btn btn-outline-primary btn-sm text-nowrap">К группам</a>
+  </div>
+</div>
+
+<div class="bg-light px-2 py-1">
+  <div class="border border-primary rounded bg-white p-3 mb-3">
+    {% if rows %}
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead>
+          <tr>
+            <th class="text-nowrap">Студент</th>
+            <th class="text-nowrap">Итого</th>
+            {% for lab in labs %}
+            <th class="text-center text-nowrap">ЛР {{ lab.id }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rows %}
+          <tr>
+            <td>
+              <div class="fw-semibold">{{ row.student.full_name }}</div>
+              <div class="text-muted small">{{ row.student.username }}</div>
+            </td>
+            <td class="text-nowrap">{{ row.completed_count }} / {{ labs|length }}</td>
+            {% for item in row.lab_progress %}
+            <td class="text-center">
+              {% if item.latest_attempt %}
+                <span class="badge text-bg-success">Есть</span>
+                <div class="text-muted small text-nowrap">{{ item.latest_attempt.created_at|date:"d.m H:i" }}</div>
+                <div class="text-muted small">x{{ item.attempt_count }}</div>
+              {% else %}
+                <span class="badge text-bg-light border text-muted">Нет</span>
+              {% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="text-muted">В группе пока нет студентов.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

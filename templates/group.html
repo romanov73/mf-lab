@@ -31,9 +31,16 @@
     </div>
     {% endif %}
     <div class="d-flex justify-content-between mb-4">
-        <input class="btn btn-primary align-self-end " type="submit"
-            value="{% if group %}Изменить{% else %}Создать{% endif %}"
-        />
+        <div class="d-flex gap-2">
+            <input class="btn btn-primary align-self-end" type="submit"
+                value="{% if group %}Изменить{% else %}Создать{% endif %}"
+            />
+            {% if group %}
+            <a class="btn btn-outline-secondary" href="{% url 'group_progress' group_id=group.id %}">Отмена</a>
+            {% else %}
+            <a class="btn btn-outline-secondary" href="{% url 'groups_list' %}">Отмена</a>
+            {% endif %}
+        </div>
     </div>
 </form>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/slim-select/2.8.0/slimselect.min.js" integrity="sha512-mG8eLOuzKowvifd2czChe3LabGrcIU8naD1b9FUVe4+gzvtyzSy+5AafrHR57rHB+msrHlWsFaEYtumxkC90rg==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>

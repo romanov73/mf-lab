@@ -3,33 +3,6 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 from django.urls import reverse
-from ldap3 import Connection, SUBTREE, LEVEL
-from ldap3.core.exceptions import LDAPException
-
-from web_page.models import User
-
-LDAP_HOST_NAME: str = "ldap://lk.ustu:389"  # Адрес ldap сервера. Да, это IP ноута в моей локалке.
-LDAP_BASE_DOMAIN: str = 'ams,dc=ulstu,dc=ru'  # Базовый домен организации. В политехе, очевидно, другой
-LDAP_OU_TEXT: str = "accounts"
-
-
-def _find_user(request, username: str, password: str) -> User | None:
-    """
-    Приватный метод получения пользователя с учётом Ldap. Предполагается, что именно его мы будем расширять
-    """
-    try:
-        # Подключаемся к LDAP под доменом LDAP_BASE_DOMAIN и именем пользователя username
-        with Connection(LDAP_HOST_NAME,
-                        user=f'uid={username},ou={LDAP_OU_TEXT},dc={LDAP_BASE_DOMAIN}',
-                        password=password) as conn:
-
-            # Смотрим, что всё хорошо и мы подключились
-            if conn.result["description"] == "success":
-                return User.objects.filter(username=username).first()
-    except LDAPException as e:
-        print(e)
-    # Если ldap не смог - то используем внутреннюю БД. По многочисленным заявкам трудящихся.
-    return authenticate(request, username=username, password=password)
 
 
 def login(request):
@@ -38,7 +11,7 @@ def login(request):
         password = request.POST.get('password')
         next_page = request.GET.get('next')
 
-        user = _find_user(request, username, password)
+        user = authenticate(request, username=username, password=password)
 
         if user is not None:
             django.contrib.auth.login(request, user)

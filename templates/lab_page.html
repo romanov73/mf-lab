@@ -6,12 +6,20 @@
   <a href="{% url 'labs_list' %}" class="btn btn-outline-primary btn-sm flex-shrink-0 text-nowrap">К списку лабораторных</a>
 </div>
 
-{% if error_message %}
-<div class="alert alert-danger" role="alert">{{ error_message }}</div>
-{% endif %}
+<div id="lab-status-panel">
+  {% if error_message %}
+  <div class="alert alert-danger" role="alert">{{ error_message }}</div>
+  {% endif %}
+
+  {% if saved_attempt %}
+  <div class="alert alert-success" role="alert">
+    Попытка сохранена. Её можно открыть в разделе <a href="{% url 'lab_attempt_detail' attempt_id=saved_attempt.id %}" class="alert-link">Мои попытки</a>.
+  </div>
+  {% endif %}
+</div>
 
 <div class="bg-light px-2 py-1 mb-3">
-  <div class="border border-primary rounded bg-white p-3 mb-3">
+  <div class="border border-primary rounded bg-white p-3 mb-3" id="lab-input-panel">
     <p class="mb-2 h6">Алгоритм выполнения</p>
     <ol class="mb-0">
       {% for step in lab.algorithm %}
@@ -34,7 +42,7 @@
   <div class="border border-primary rounded bg-white p-3 mb-3">
     <p class="mb-3 h6">Форма ввода данных</p>
 
-    <form method="post">
+    <form method="post" action="#lab-results-panel" id="lab-calculation-form">
       {% csrf_token %}
 
       {% if form_fields %}
@@ -86,11 +94,11 @@
       </div>
       {% endif %}
 
-      <button type="submit" class="btn btn-primary">Вычислить</button>
+      <button type="submit" class="btn btn-primary" name="scroll_target" value="lab-results-panel">Вычислить</button>
     </form>
   </div>
 
-  <div class="border border-primary rounded bg-white p-3 mb-3">
+  <div class="border border-primary rounded bg-white p-3 mb-3" id="lab-results-panel">
     <p class="mb-2 h6">Результаты и графики</p>
 
     {% if result_items %}
@@ -863,12 +871,132 @@
 
 {% if graph_data %}
 {{ graph_data|json_script:"graph-data" }}
+{% endif %}
 <script>
   (function () {
     const graphDataNode = document.getElementById("graph-data");
-    if (!graphDataNode) return;
+    const initialGraphData = graphDataNode ? JSON.parse(graphDataNode.textContent) : null;
+    const chartRegistry = new Map();
+    let tooltipNode = null;
 
-    const graphData = JSON.parse(graphDataNode.textContent);
+    function getTooltipNode() {
+      if (tooltipNode) return tooltipNode;
+
+      tooltipNode = document.createElement("div");
+      tooltipNode.style.position = "fixed";
+      tooltipNode.style.zIndex = "1080";
+      tooltipNode.style.pointerEvents = "none";
+      tooltipNode.style.display = "none";
+      tooltipNode.style.maxWidth = "260px";
+      tooltipNode.style.padding = "6px 8px";
+      tooltipNode.style.borderRadius = "4px";
+      tooltipNode.style.background = "rgba(33, 37, 41, 0.94)";
+      tooltipNode.style.color = "#fff";
+      tooltipNode.style.font = "12px sans-serif";
+      tooltipNode.style.boxShadow = "0 6px 18px rgba(0, 0, 0, 0.18)";
+      document.body.appendChild(tooltipNode);
+      return tooltipNode;
+    }
+
+    function showTooltip(event, html) {
+      const tooltip = getTooltipNode();
+      tooltip.innerHTML = html;
+      tooltip.style.display = "block";
+
+      const offset = 14;
+      const rect = tooltip.getBoundingClientRect();
+      const left = Math.min(window.innerWidth - rect.width - 8, event.clientX + offset);
+      const top = Math.max(8, event.clientY - rect.height - offset);
+
+      tooltip.style.left = left + "px";
+      tooltip.style.top = top + "px";
+    }
+
+    function hideTooltip() {
+      if (tooltipNode) tooltipNode.style.display = "none";
+    }
+
+    function getCanvasPoint(canvas, event) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      };
+    }
+
+    function chartTitle(canvas) {
+      const titleNode = canvas.parentElement ? canvas.parentElement.querySelector("p") : null;
+      return titleNode ? titleNode.textContent.trim() : "Серия";
+    }
+
+    function installChartEvents(canvas) {
+      if (canvas.dataset.interactiveChart === "1") return;
+      canvas.dataset.interactiveChart = "1";
+
+      canvas.addEventListener("mousemove", function (event) {
+        const state = chartRegistry.get(canvas.id);
+        if (!state) return;
+
+        const point = getCanvasPoint(canvas, event);
+        const legend = state.legendRect;
+        if (
+          legend &&
+          point.x >= legend.x &&
+          point.x <= legend.x + legend.width &&
+          point.y >= legend.y &&
+          point.y <= legend.y + legend.height
+        ) {
+          canvas.style.cursor = "pointer";
+          hideTooltip();
+          return;
+        }
+
+        canvas.style.cursor = "crosshair";
+        const hit = nearestChartItem(state, point);
+
+        if (hit) {
+          state.hoverIndex = hit.index;
+          renderChart(state);
+          showTooltip(event, hit.html);
+        } else if (state.hoverIndex !== null) {
+          state.hoverIndex = null;
+          renderChart(state);
+          hideTooltip();
+        } else {
+          hideTooltip();
+        }
+      });
+
+      canvas.addEventListener("mouseleave", function () {
+        const state = chartRegistry.get(canvas.id);
+        canvas.style.cursor = "default";
+        hideTooltip();
+
+        if (state && state.hoverIndex !== null) {
+          state.hoverIndex = null;
+          renderChart(state);
+        }
+      });
+
+      canvas.addEventListener("click", function (event) {
+        const state = chartRegistry.get(canvas.id);
+        if (!state || !state.legendRect) return;
+
+        const point = getCanvasPoint(canvas, event);
+        const legend = state.legendRect;
+        if (
+          point.x >= legend.x &&
+          point.x <= legend.x + legend.width &&
+          point.y >= legend.y &&
+          point.y <= legend.y + legend.height
+        ) {
+          state.hidden = !state.hidden;
+          state.hoverIndex = null;
+          hideTooltip();
+          renderChart(state);
+        }
+      });
+    }
 
     function prepareCanvas(canvas) {
       const rect = canvas.getBoundingClientRect();
@@ -910,6 +1038,97 @@
       return ticks;
     }
 
+    function drawLegend(ctx, state, width) {
+      const label = state.label.length > 24 ? state.label.slice(0, 21) + "..." : state.label;
+      ctx.font = "11px sans-serif";
+      const textWidth = ctx.measureText(label).width;
+      const legendWidth = Math.min(width - 26, textWidth + 34);
+      const legendHeight = 22;
+      const x = width - legendWidth - 12;
+      const y = 10;
+
+      ctx.fillStyle = state.hidden ? "#f8f9fa" : "#ffffff";
+      ctx.strokeStyle = state.hidden ? "#adb5bd" : state.color;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(x, y, legendWidth, legendHeight, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = state.hidden ? "#adb5bd" : state.color;
+      ctx.fillRect(x + 8, y + 8, 10, 6);
+
+      ctx.fillStyle = state.hidden ? "#6c757d" : "#212529";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x + 24, y + legendHeight / 2);
+
+      state.legendRect = { x: x, y: y, width: legendWidth, height: legendHeight };
+    }
+
+    function drawHiddenMessage(ctx, width, height) {
+      ctx.fillStyle = "#6c757d";
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Серия скрыта", width / 2, height / 2);
+    }
+
+    function nearestChartItem(state, point) {
+      if (state.hidden) return null;
+
+      if (state.type === "line") {
+        let bestPoint = null;
+        let bestDistance = Infinity;
+
+        state.points.forEach(function (item, index) {
+          const distance = Math.hypot(item.x - point.x, item.y - point.y);
+          if (distance < bestDistance) {
+            bestDistance = distance;
+            bestPoint = { item: item, index: index };
+          }
+        });
+
+        if (!bestPoint || bestDistance > 18) return null;
+
+        return {
+          index: bestPoint.index,
+          html:
+            "<strong>" + state.label + "</strong><br>" +
+            "X: " + formatNumber(bestPoint.item.rawX) + "<br>" +
+            "Y: " + formatNumber(bestPoint.item.rawY),
+        };
+      }
+
+      for (let i = 0; i < state.bars.length; i++) {
+        const bar = state.bars[i];
+        if (
+          point.x >= bar.x &&
+          point.x <= bar.x + bar.width &&
+          point.y >= bar.y &&
+          point.y <= bar.y + bar.height
+        ) {
+          return {
+            index: i,
+            html:
+              "<strong>" + state.label + "</strong><br>" +
+              String(bar.label) + "<br>" +
+              "Y: " + formatNumber(bar.value),
+          };
+        }
+      }
+
+      return null;
+    }
+
+    function renderChart(state) {
+      if (state.type === "line") {
+        renderLineChart(state);
+      } else {
+        renderBarChart(state);
+      }
+    }
+
     function drawLineChart(canvasId, xValues, yValues, color) {
       const canvas = document.getElementById(canvasId);
 
@@ -917,10 +1136,38 @@
         return;
       }
 
+      const previousState = chartRegistry.get(canvasId) || {};
+      const state = {
+        type: "line",
+        canvas: canvas,
+        canvasId: canvasId,
+        xValues: xValues.map(Number),
+        yValues: yValues.map(Number),
+        color: color,
+        label: chartTitle(canvas),
+        hidden: previousState.hidden || false,
+        hoverIndex: null,
+        points: [],
+        bars: [],
+        legendRect: null,
+      };
+
+      chartRegistry.set(canvasId, state);
+      installChartEvents(canvas);
+      renderLineChart(state);
+    }
+
+    function renderLineChart(state) {
+      const canvas = state.canvas;
+      const xValues = state.xValues;
+      const yValues = state.yValues;
+      const color = state.color;
+
       const prepared = prepareCanvas(canvas);
       const ctx = prepared.ctx;
       const width = prepared.width;
       const height = prepared.height;
+      state.points = [];
 
       const paddingLeft = 64;
       const paddingRight = 22;
@@ -976,6 +1223,12 @@
       ctx.lineTo(paddingLeft + plotWidth, paddingTop + plotHeight);
       ctx.stroke();
 
+      drawLegend(ctx, state, width);
+      if (state.hidden) {
+        drawHiddenMessage(ctx, width, height);
+        return;
+      }
+
       ctx.strokeStyle = color;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -997,6 +1250,33 @@
         ctx.beginPath();
         ctx.arc(x, y, 2.5, 0, Math.PI * 2);
         ctx.fill();
+      }
+
+      for (let i = 0; i < xValues.length; i++) {
+        state.points.push({
+          x: paddingLeft + ((xValues[i] - minX) / xSpan) * plotWidth,
+          y: paddingTop + plotHeight - ((yValues[i] - minY) / ySpan) * plotHeight,
+          rawX: xValues[i],
+          rawY: yValues[i],
+        });
+      }
+
+      if (state.hoverIndex !== null && state.points[state.hoverIndex]) {
+        const hovered = state.points[state.hoverIndex];
+        ctx.strokeStyle = "rgba(33, 37, 41, 0.32)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hovered.x, paddingTop);
+        ctx.lineTo(hovered.x, paddingTop + plotHeight);
+        ctx.stroke();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hovered.x, hovered.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
 
       ctx.fillStyle = "#6c757d";
@@ -1023,10 +1303,38 @@
         return;
       }
 
+      const previousState = chartRegistry.get(canvasId) || {};
+      const state = {
+        type: "bar",
+        canvas: canvas,
+        canvasId: canvasId,
+        labels: labels,
+        values: values.map(Number),
+        color: color,
+        label: chartTitle(canvas),
+        hidden: previousState.hidden || false,
+        hoverIndex: null,
+        points: [],
+        bars: [],
+        legendRect: null,
+      };
+
+      chartRegistry.set(canvasId, state);
+      installChartEvents(canvas);
+      renderBarChart(state);
+    }
+
+    function renderBarChart(state) {
+      const canvas = state.canvas;
+      const labels = state.labels;
+      const values = state.values;
+      const color = state.color;
+
       const prepared = prepareCanvas(canvas);
       const ctx = prepared.ctx;
       const width = prepared.width;
       const height = prepared.height;
+      state.bars = [];
 
       const paddingLeft = 64;
       const paddingRight = 22;
@@ -1084,15 +1392,30 @@
       ctx.lineTo(paddingLeft + plotWidth, baselineY);
       ctx.stroke();
 
+      drawLegend(ctx, state, width);
+      if (state.hidden) {
+        drawHiddenMessage(ctx, width, height);
+        return;
+      }
+
       for (let i = 0; i < values.length; i++) {
         const value = values[i];
         const x = paddingLeft + i * slotWidth + (slotWidth - barWidth) / 2;
         const valueY = toCanvasY(value);
         const y = Math.min(valueY, baselineY);
         const barHeight = Math.max(2, Math.abs(valueY - baselineY));
+        const isHovered = state.hoverIndex === i;
 
-        ctx.fillStyle = color;
+        ctx.fillStyle = isHovered ? "#212529" : color;
         ctx.fillRect(x, y, barWidth, barHeight);
+        state.bars.push({
+          x: x,
+          y: y,
+          width: barWidth,
+          height: barHeight,
+          label: labels[i],
+          value: value,
+        });
 
         ctx.fillStyle = "#495057";
         ctx.font = "10px sans-serif";
@@ -1120,40 +1443,46 @@
       });
     }
 
-    if (document.getElementById("chart-a")) {
+    function renderLabGraphs(graphData) {
+      if (!graphData) return;
+
+      chartRegistry.clear();
+      hideTooltip();
+
+      if (document.getElementById("chart-a")) {
       drawLineChart("chart-a", graphData.c_values, graphData.a_values, "#0d6efd");
       drawLineChart("chart-beta", graphData.c_values, graphData.beta_values, "#198754");
       drawLineChart("chart-sigma", graphData.c_values, graphData.sigma_values, "#dc3545");
-    }
+      }
 
-    if (document.getElementById("chart-hmu")) {
+      if (document.getElementById("chart-hmu")) {
       drawLineChart("chart-hmu", graphData.c_values, graphData.hmu_values, "#0d6efd");
       drawLineChart("chart-e", graphData.c_values, graphData.e_values, "#198754");
       drawLineChart("chart-kicp", graphData.c_values, graphData.kicp_values, "#dc3545");
       drawLineChart("chart-k0", graphData.c_values, graphData.k0_values, "#fd7e14");
-    }
+      }
 
-    if (document.getElementById("chart-comp-hmu")) {
+      if (document.getElementById("chart-comp-hmu")) {
       drawBarChart("chart-comp-hmu", graphData.coatings, graphData.hmu_values, "#0d6efd");
       drawBarChart("chart-comp-e", graphData.coatings, graphData.e_values, "#198754");
       drawBarChart("chart-comp-kicp", graphData.coatings, graphData.kicp_values, "#dc3545");
       drawBarChart("chart-comp-k0", graphData.coatings, graphData.k0_values, "#fd7e14");
-    }
+      }
 
-    if (document.getElementById("chart-lab3-tc")) {
+      if (document.getElementById("chart-lab3-tc")) {
       drawLineChart("chart-lab3-tc", graphData.c_values, graphData.tc_values, "#0d6efd");
       drawLineChart("chart-lab3-j", graphData.c_values, graphData.j_values, "#dc3545");
-    }
+      }
 
-    if (document.getElementById("chart-lab4-cgamma")) {
+      if (document.getElementById("chart-lab4-cgamma")) {
       drawLineChart("chart-lab4-cgamma", graphData.c_values, graphData.cgamma_values, "#0d6efd");
       drawLineChart("chart-lab4-kl", graphData.c_values, graphData.kl_values, "#198754");
       drawLineChart("chart-lab4-px", graphData.c_values, graphData.px_values, "#dc3545");
       drawLineChart("chart-lab4-py", graphData.c_values, graphData.py_values, "#fd7e14");
       drawLineChart("chart-lab4-pz", graphData.c_values, graphData.pz_values, "#6f42c1");
-    }
+      }
 
-    if (document.getElementById("chart-lab4-comp-cgamma")) {
+      if (document.getElementById("chart-lab4-comp-cgamma")) {
       drawBarChart("chart-lab4-comp-cgamma", graphData.coatings, graphData.cgamma_values, "#0d6efd");
       drawBarChart("chart-lab4-comp-kl", graphData.coatings, graphData.kl_values, "#198754");
       drawBarChart("chart-lab4-comp-pz", graphData.coatings, graphData.pz_values, "#dc3545");
@@ -1163,53 +1492,149 @@
       drawBarChart("chart-lab4-comp-qf", graphData.coatings, graphData.qf_values, "#0dcaf0");
       drawBarChart("chart-lab4-comp-sigma-n", graphData.coatings, graphData.sigma_n_values, "#198754");
       drawBarChart("chart-lab4-comp-tau-f", graphData.coatings, graphData.tau_f_values, "#dc3545");
-    }
+      }
 
-    if (document.getElementById("chart-lab5-mode1-qp")) {
+      if (document.getElementById("chart-lab5-mode1-qp")) {
       drawLineChart("chart-lab5-mode1-qp", graphData.c_values, graphData.qp_values, "#0d6efd");
       drawLineChart("chart-lab5-mode1-qz", graphData.c_values, graphData.qz_values, "#198754");
       drawLineChart("chart-lab5-mode1-qpi", graphData.c_values, graphData.qpi_values, "#dc3545");
       drawLineChart("chart-lab5-mode1-qzi", graphData.c_values, graphData.qzi_values, "#fd7e14");
       drawLineChart("chart-lab5-mode1-tp", graphData.c_values, graphData.tp_avg_values, "#6f42c1");
       drawLineChart("chart-lab5-mode1-tz", graphData.c_values, graphData.tz_avg_values, "#20c997");
-    }
+      }
 
-    if (document.getElementById("chart-lab6-mode1-qn")) {
+      if (document.getElementById("chart-lab6-mode1-qn")) {
       drawLineChart("chart-lab6-mode1-qn", graphData.c_values, graphData.qn_values, "#0d6efd");
       drawLineChart("chart-lab6-mode1-qf", graphData.c_values, graphData.qf_values, "#198754");
       drawLineChart("chart-lab6-mode1-sigmaN", graphData.c_values, graphData.sigma_n_values, "#dc3545");
       drawLineChart("chart-lab6-mode1-tauF", graphData.c_values, graphData.tau_f_values, "#fd7e14");
       drawLineChart("chart-lab6-mode1-sigmaMax", graphData.c_values, graphData.sigma_max_values, "#6f42c1");
-    }
+      }
 
-    if (document.getElementById("chart-lab6-comp-sigma1")) {
+      if (document.getElementById("chart-lab6-comp-sigma1")) {
       const labels6 = graphData.labels || [];
       drawBarChart("chart-lab6-comp-sigma1", labels6, graphData.sigma1_values || [], "#0d6efd");
       drawBarChart("chart-lab6-comp-sigma_ost", labels6, graphData.sigma_ost_values || [], "#198754");
       drawBarChart("chart-lab6-comp-sigma_t", labels6, graphData.sigma_t_values || [], "#dc3545");
       drawBarChart("chart-lab6-comp-sigma_sum", labels6, graphData.sigma_sum_values || [], "#fd7e14");
-    }
+      }
 
-    if (document.getElementById("chart-lab7-speed")) {
+      if (document.getElementById("chart-lab7-speed")) {
       drawLineChart("chart-lab7-speed", graphData.speed_values, graphData.t_by_speed_values, "#0d6efd");
       drawLineChart("chart-lab7-feed", graphData.feed_values, graphData.t_by_feed_values, "#198754");
-    }
+      }
 
-    if (document.getElementById("chart-lab5-qp")) {
+      if (document.getElementById("chart-lab5-qp")) {
       drawBarChart("chart-lab5-qp", graphData.coatings, graphData.qp_values, "#0d6efd");
       drawBarChart("chart-lab5-qz", graphData.coatings, graphData.qz_values, "#198754");
       drawBarChart("chart-lab5-qp-intensity", graphData.coatings, graphData.qpi_values, "#dc3545");
       drawBarChart("chart-lab5-qz-intensity", graphData.coatings, graphData.qzi_values, "#fd7e14");
       drawBarChart("chart-lab5-tp", graphData.coatings, graphData.tp_avg_values, "#6f42c1");
       drawBarChart("chart-lab5-tz", graphData.coatings, graphData.tz_avg_values, "#20c997");
-    }
+      }
 
-    if (document.getElementById("chart-lab5-chip")) {
+      if (document.getElementById("chart-lab5-chip")) {
       drawBarChart("chart-lab5-chip", graphData.coatings, graphData.chip_values, "#0d6efd");
       drawBarChart("chart-lab5-tool", graphData.coatings, graphData.tool_values, "#198754");
       drawBarChart("chart-lab5-workpiece", graphData.coatings, graphData.workpiece_values, "#dc3545");
+      }
     }
+
+    window.renderLabGraphs = renderLabGraphs;
+    renderLabGraphs(initialGraphData);
+
+    let resizeTimer = null;
+    window.addEventListener("resize", function () {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(function () {
+        chartRegistry.forEach(function (state) {
+          state.hoverIndex = null;
+          renderChart(state);
+        });
+      }, 120);
+    });
   })();
+</script>
+<script>
+  (function () {
+    const form = document.getElementById("lab-calculation-form");
+    if (!form || !window.fetch || !window.DOMParser) return;
+
+    form.addEventListener("submit", function (event) {
+      const submitter = event.submitter;
+      if (submitter && submitter.name === "export_format") return;
+
+      event.preventDefault();
+
+      const submitButton = submitter || form.querySelector('button[type="submit"]');
+      const originalButtonText = submitButton ? submitButton.textContent : "";
+      const formData = new FormData(form);
+
+      if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.textContent = "Вычисление...";
+      }
+
+      fetch(window.location.pathname + window.location.search, {
+        method: "POST",
+        body: formData,
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        credentials: "same-origin",
+      })
+        .then(function (response) {
+          if (!response.ok) throw new Error("Ошибка расчета");
+          return response.text();
+        })
+        .then(function (html) {
+          const parsedDocument = new DOMParser().parseFromString(html, "text/html");
+          const nextStatusPanel = parsedDocument.getElementById("lab-status-panel");
+          const currentStatusPanel = document.getElementById("lab-status-panel");
+          const nextResultsPanel = parsedDocument.getElementById("lab-results-panel");
+          const currentResultsPanel = document.getElementById("lab-results-panel");
+
+          if (nextStatusPanel && currentStatusPanel) {
+            currentStatusPanel.replaceWith(nextStatusPanel);
+          }
+
+          if (nextResultsPanel && currentResultsPanel) {
+            currentResultsPanel.replaceWith(nextResultsPanel);
+          }
+
+          const nextGraphDataNode = parsedDocument.getElementById("graph-data");
+          const nextGraphData = nextGraphDataNode ? JSON.parse(nextGraphDataNode.textContent) : null;
+          if (window.renderLabGraphs) {
+            window.renderLabGraphs(nextGraphData);
+          }
+        })
+        .catch(function () {
+          form.submit();
+        })
+        .finally(function () {
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalButtonText;
+          }
+        });
+    });
+  })();
+</script>
+{% if request.method == 'POST' and request.POST.scroll_target == 'lab-results-panel' %}
+<script>
+  function scrollToLabResults() {
+    const resultsPanel = document.getElementById("lab-results-panel");
+    if (resultsPanel) {
+      resultsPanel.scrollIntoView({ block: "start" });
+    }
+  }
+
+  window.addEventListener("load", function () {
+    window.setTimeout(scrollToLabResults, 0);
+  });
+  window.addEventListener("pageshow", function () {
+    window.setTimeout(scrollToLabResults, 0);
+  });
 </script>
 {% endif %}
 {% endblock %}

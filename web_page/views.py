@@ -9,9 +9,17 @@ from django.contrib.auth.decorators import login_required
 from json import loads
 from frc import DocxReport
 from web_page.logic.file_uploader import PDF_PREFIX
-from web_page.models import Course, Formula, Variable, Task, Mapping, File, UniGroup, User
+from web_page.models import Course, Formula, Variable, Task, Mapping, File, UniGroup, User, LabAttempt
 from expression_parser.FormulaPackage import FormulaPackage
 from web_page.utils import for_student, for_teacher
+
+try:
+    from reportlab.pdfbase import pdfmetrics as _reportlab_pdfmetrics
+
+    _reportlab_pdfmetrics.getFont('Helvetica')
+    _reportlab_pdfmetrics.getFont('Helvetica-Bold')
+except Exception:
+    pass
 
 
 LAB1_A_COEFFS = {
@@ -2424,9 +2432,86 @@ def labs_list(request):
     return render(request, 'labs_list.html', {'labs': labs})
 
 
+def _lab_by_id(lab_id: int) -> dict | None:
+    return next((item for item in LABS_DATA if item['id'] == lab_id), None)
+
+
+def _lab_title(lab_id: int) -> str:
+    lab = _lab_by_id(lab_id)
+    return lab['title'] if lab else f'Лабораторная работа {lab_id}'
+
+
+def _save_lab_attempt(user: User, lab_id: int, form_values: dict, result_items: list, graph_data: dict | None) -> LabAttempt:
+    return LabAttempt.objects.create(
+        user=user,
+        lab_id=lab_id,
+        form_values=form_values,
+        result_items=result_items,
+        graph_data=graph_data,
+    )
+
+
+@login_required
+@for_student()
+def lab_attempts_list(request):
+    attempts = LabAttempt.objects.filter(user=request.user).order_by('-created_at')
+    attempts_by_lab = {}
+    for attempt in attempts:
+        attempts_by_lab.setdefault(attempt.lab_id, []).append(attempt)
+
+    lab_sections = [
+        {
+            'lab': lab,
+            'attempts': attempts_by_lab.get(lab['id'], []),
+        }
+        for lab in LABS_DATA
+        if attempts_by_lab.get(lab['id'])
+    ]
+
+    return render(
+        request,
+        'lab_attempts.html',
+        {
+            'lab_sections': lab_sections,
+        },
+    )
+
+
+@login_required
+@for_student()
+def lab_attempt_detail(request, attempt_id: int):
+    attempt = get_object_or_404(LabAttempt, id=attempt_id, user=request.user)
+    lab = _lab_by_id(attempt.lab_id)
+    if lab is None:
+        raise Http404()
+
+    form_fields = _build_form_fields_with_values(lab, attempt.form_values)
+    export_format = request.POST.get('export_format') if request.method == 'POST' else None
+    if export_format:
+        return _build_lab_export_response(
+            export_format,
+            lab,
+            form_fields,
+            attempt.result_items,
+            attempt.graph_data,
+        )
+
+    return render(
+        request,
+        'lab_attempt_detail.html',
+        {
+            'attempt': attempt,
+            'lab': lab,
+            'form_fields': form_fields,
+            'result_items': attempt.result_items,
+            'graph_data': attempt.graph_data,
+        },
+    )
+
+
 @login_required
 def lab_page(request, lab_id: int):
-    lab = next((item for item in LABS_DATA if item['id'] == lab_id), None)
+    lab = _lab_by_id(lab_id)
     if lab is None:
         raise Http404()
 
@@ -3182,12 +3267,22 @@ def lab_page(request, lab_id: int):
                 feed=S,
             )
 
-    result_items = _build_result_items(lab, calculated_results)
+    result_items = [] if error_message else _build_result_items(lab, calculated_results)
     form_fields = _build_form_fields_with_values(lab, form_values)
+    saved_attempt = None
 
     export_format = request.POST.get('export_format') if request.method == 'POST' else None
     if export_format and error_message is None and result_items:
         return _build_lab_export_response(export_format, lab, form_fields, result_items, graph_data)
+
+    if (
+        request.method == 'POST'
+        and error_message is None
+        and result_items
+        and request.user.is_authenticated
+        and not request.user.is_teacher
+    ):
+        saved_attempt = _save_lab_attempt(request.user, lab_id, form_values, result_items, graph_data)
 
     return render(
         request,
@@ -3199,6 +3294,7 @@ def lab_page(request, lab_id: int):
             'error_message': error_message,
             'result_items': result_items,
             'graph_data': graph_data,
+            'saved_attempt': saved_attempt,
         }
     )
 
@@ -3275,6 +3371,49 @@ def groups_list(request):
         groups_page = paginator.page(paginator.num_pages)
 
     return render(request, 'groups_list.html', {'groups': groups_page})
+
+
+@login_required
+@for_teacher()
+def group_progress(request, group_id: int):
+    group = get_object_or_404(UniGroup, id=group_id)
+    students = User.objects.filter(is_teacher=False, uni_group=group).order_by('full_name', 'username')
+    attempts = LabAttempt.objects.filter(user__in=students).order_by('-created_at')
+
+    latest_attempts = {}
+    attempt_counts = {}
+    for attempt in attempts:
+        key = (attempt.user_id, attempt.lab_id)
+        attempt_counts[key] = attempt_counts.get(key, 0) + 1
+        latest_attempts.setdefault(key, attempt)
+
+    rows = []
+    for student in students:
+        lab_progress = []
+        for lab in LABS_DATA:
+            key = (student.id, lab['id'])
+            latest_attempt = latest_attempts.get(key)
+            lab_progress.append({
+                'lab': lab,
+                'latest_attempt': latest_attempt,
+                'attempt_count': attempt_counts.get(key, 0),
+            })
+
+        rows.append({
+            'student': student,
+            'lab_progress': lab_progress,
+            'completed_count': sum(1 for item in lab_progress if item['latest_attempt']),
+        })
+
+    return render(
+        request,
+        'group_progress.html',
+        {
+            'group': group,
+            'labs': LABS_DATA,
+            'rows': rows,
+        },
+    )
 
 
 @login_required

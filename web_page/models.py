@@ -61,3 +61,15 @@ class Mapping(models.Model):
     key = models.CharField(max_length=100)
     value = models.FloatField(max_length=10)
     variable = models.ForeignKey(Variable, on_delete=models.CASCADE)
+
+
+class LabAttempt(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="lab_attempts")
+    lab_id = models.PositiveSmallIntegerField()
+    form_values = models.JSONField(default=dict)
+    result_items = models.JSONField(default=list)
+    graph_data = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]

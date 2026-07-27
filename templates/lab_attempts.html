@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="d-flex mb-3 justify-content-between align-items-start gap-3">
+  <span class="d-inline-block fw-bold h5 mb-0">Мои попытки лабораторных</span>
+  <a href="{% url 'labs_list' %}" class="btn btn-outline-primary btn-sm flex-shrink-0 text-nowrap">К лабораторным</a>
+</div>
+
+<div class="bg-light px-2 py-1">
+  {% if lab_sections %}
+    {% for section in lab_sections %}
+    <div class="border border-primary rounded bg-white p-3 mb-3">
+      <p class="mb-3 h5">Лабораторная работа №{{ section.lab.id }}: {{ section.lab.title }}</p>
+
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Дата</th>
+              <th>Результаты</th>
+              <th class="text-end">Действие</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for attempt in section.attempts %}
+            <tr>
+              <td class="text-nowrap">{{ attempt.created_at|date:"d.m.Y H:i" }}</td>
+              <td>
+                {% for item in attempt.result_items %}
+                  <span class="badge text-bg-light border me-1 mb-1">{{ item.label }}: {{ item.value }}</span>
+                {% endfor %}
+              </td>
+              <td class="text-end">
+                <a href="{% url 'lab_attempt_detail' attempt_id=attempt.id %}" class="btn btn-outline-primary btn-sm text-nowrap">Открыть</a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="border border-primary rounded bg-white p-3 mb-3 text-muted">
+      Сохранённых попыток пока нет.
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

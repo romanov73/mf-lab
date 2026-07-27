@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="d-flex mb-3 justify-content-between align-items-start gap-3">
+  <span class="d-inline-block fw-bold h5 mb-0">
+    Попытка от {{ attempt.created_at|date:"d.m.Y H:i" }}. Лабораторная работа №{{ lab.id }}: {{ lab.title }}
+  </span>
+  <a href="{% url 'lab_attempts' %}" class="btn btn-outline-primary btn-sm flex-shrink-0 text-nowrap">К попыткам</a>
+</div>
+
+<div class="bg-light px-2 py-1">
+  <div class="border border-primary rounded bg-white p-3 mb-3">
+    <p class="mb-3 h6">Исходные данные</p>
+    <div class="row g-2">
+      {% for field in form_fields %}
+      <div class="col-md-4">
+        <div class="p-2 border rounded bg-light">
+          <div class="text-muted small">{{ field.label }}</div>
+          <div>{{ field.current_value|default:"-" }}</div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="border border-primary rounded bg-white p-3 mb-3">
+    <p class="mb-3 h6">Результаты</p>
+    <div class="row g-2 mb-3">
+      {% for result_item in result_items %}
+      <div class="col-md-4">
+        <div class="p-2 border rounded bg-light text-muted">
+          {{ result_item.label }}: {{ result_item.value }}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <form method="post" class="d-flex flex-wrap gap-2 mb-0">
+      {% csrf_token %}
+      <button type="submit" name="export_format" value="pdf" class="btn btn-outline-danger btn-sm">
+        Выгрузить PDF
+      </button>
+      <button type="submit" name="export_format" value="xlsx" class="btn btn-outline-success btn-sm">
+        Выгрузить Excel
+      </button>
+    </form>
+  </div>
+</div>
+{% endblock %}

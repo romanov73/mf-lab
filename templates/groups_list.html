@@ -15,9 +15,12 @@
 
 <div class="bg-light px-2 py-1">
     {% for group in groups %}
-        <a class=" mb-2 text-black text-decoration-none" href="{% url 'group_page' group_id=group.id %}">
+        <a class="mb-2 text-black text-decoration-none" href="{% url 'group_progress' group_id=group.id %}">
             <div class="border border-primary rounded bg-white p-3 mb-3">
-                <p class="mb-2 h4 " >{{ group.name }}<p>
+                <div class="d-flex justify-content-between align-items-center gap-3">
+                    <p class="mb-0 h4">{{ group.name }}</p>
+                    <span class="btn btn-outline-primary btn-sm">Прогресс</span>
+                </div>
             </div>
         </a>
     {% endfor %}

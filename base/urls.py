@@ -29,9 +29,12 @@ urlpatterns = [
     path('', web_page.views.index, name='main'),
     path('labs/', web_page.views.labs_list, name='labs_list'),
     path('labs/<int:lab_id>/', web_page.views.lab_page, name='lab_page'),
+    path('lab-attempts/', web_page.views.lab_attempts_list, name='lab_attempts'),
+    path('lab-attempts/<int:attempt_id>/', web_page.views.lab_attempt_detail, name='lab_attempt_detail'),
     path('login', user_login_contoroller.login, name='login'),
     path('logout', user_login_contoroller.logout, name='logout'),
     path('groups', web_page.views.groups_list, name='groups_list'),
+    path('group/<int:group_id>/progress', web_page.views.group_progress, name='group_progress'),
     path('group/editor', web_page.views.group_page, kwargs={'group_id': None}, name='group_create'),
     path('group/<int:group_id>/editor', web_page.views.group_page, name='group_page'),
     path('group/<int:group_id>/delete', web_page.views.delete_group, name='group_delete'),
@@ -61,4 +64,3 @@ urlpatterns = [
     path('fp/file/pdf/<int:file_id>', web_page.logic.file_uploader.get_pdf, name="get_pdf"),
     # path("sync", web_page.admin.admin_sync, name="sync")
 ] + static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
-

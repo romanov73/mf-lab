@@ -1,9 +1,12 @@
 from unittest.mock import patch
 
+from django.contrib.auth import authenticate
+from django.test import override_settings
 from django.test import TestCase
 from django.urls import reverse
 
-from web_page.models import User
+from web_page.auth_backends import ExternalUserProfile, InstitutionAuthBackend
+from web_page.models import LabAttempt, UniGroup, User
 from web_page.views import LAB2_COMPOSITION_RESULTS, _build_lab_export_pdf
 
 
@@ -94,6 +97,117 @@ class LabPageTests(TestCase):
         )
         self.assertEqual(response.context['result_items'], [])
         self.assertIsNone(response.context['graph_data'])
+
+    def test_successful_student_lab_calculation_saves_attempt(self):
+        response = self.client.post(reverse('lab_page', args=[2]), {
+            'research_mode': 'Влияние состава покрытия',
+            'composition_coating': 'TiZrAlN',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(LabAttempt.objects.filter(user=self.user, lab_id=2).count(), 1)
+        attempt = LabAttempt.objects.get(user=self.user, lab_id=2)
+        self.assertEqual(attempt.form_values['composition_coating'], 'TiZrAlN')
+        self.assertEqual(attempt.result_items[0]['value'], '42')
+        self.assertEqual(response.context['saved_attempt'], attempt)
+
+    def test_export_does_not_create_duplicate_attempt(self):
+        LabAttempt.objects.create(
+            user=self.user,
+            lab_id=2,
+            form_values={'research_mode': 'Влияние состава покрытия', 'composition_coating': 'TiZrAlN'},
+            result_items=[{'label': 'микротвердость Hµ, ГПа', 'value': '42'}],
+            graph_data=None,
+        )
+
+        response = self.client.post(reverse('lab_page', args=[2]), {
+            'research_mode': 'Влияние состава покрытия',
+            'composition_coating': 'TiZrAlN',
+            'export_format': 'xlsx',
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(LabAttempt.objects.filter(user=self.user, lab_id=2).count(), 1)
+
+
+class GroupProgressTests(TestCase):
+    def setUp(self):
+        self.group = UniGroup.objects.create(name='СПФбд-11')
+        self.teacher = User.objects.create_user(
+            username='teacher',
+            password='password',
+            is_teacher=True,
+        )
+        self.student = User.objects.create_user(
+            username='student',
+            password='password',
+            full_name='Студент СПФбд-11',
+            uni_group=self.group,
+        )
+        LabAttempt.objects.create(
+            user=self.student,
+            lab_id=2,
+            form_values={'composition_coating': 'TiZrAlN'},
+            result_items=[{'label': 'микротвердость Hµ, ГПа', 'value': '42'}],
+            graph_data=None,
+        )
+
+    def test_teacher_sees_group_progress(self):
+        self.client.force_login(self.teacher)
+
+        response = self.client.get(reverse('group_progress', args=[self.group.id]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Студент СПФбд-11')
+        self.assertContains(response, '1 / 7')
+
+    def test_student_cannot_open_group_progress(self):
+        self.client.force_login(self.student)
+
+        response = self.client.get(reverse('group_progress', args=[self.group.id]))
+
+        self.assertEqual(response.status_code, 403)
+
+
+class InstitutionAuthBackendTests(TestCase):
+    @override_settings(INSTITUTION_AUTH_ENABLED=False)
+    def test_local_model_backend_still_authenticates_when_institution_auth_disabled(self):
+        User.objects.create_user(username='local-user', password='password')
+
+        user = authenticate(username='local-user', password='password')
+
+        self.assertIsNotNone(user)
+        self.assertEqual(user.username, 'local-user')
+
+    def test_sync_user_creates_student_with_group_from_external_profile(self):
+        backend = InstitutionAuthBackend()
+
+        user = backend._sync_user(ExternalUserProfile(
+            username='i.ivanov',
+            full_name='Иван Иванов',
+            group_name='СПФбд-11',
+            is_teacher=False,
+        ))
+
+        self.assertEqual(user.username, 'i.ivanov')
+        self.assertEqual(user.full_name, 'Иван Иванов')
+        self.assertFalse(user.is_teacher)
+        self.assertEqual(user.uni_group.name, 'СПФбд-11')
+        self.assertFalse(user.has_usable_password())
+
+    def test_sync_user_creates_teacher_without_group_from_external_profile(self):
+        backend = InstitutionAuthBackend()
+
+        user = backend._sync_user(ExternalUserProfile(
+            username='teacher.ulstu',
+            full_name='Преподаватель УлГТУ',
+            group_name='Преподаватели',
+            is_teacher=True,
+        ))
+
+        self.assertEqual(user.full_name, 'Преподаватель УлГТУ')
+        self.assertTrue(user.is_teacher)
+        self.assertIsNone(user.uni_group)
 
 
 class LabExportPdfTests(TestCase):
