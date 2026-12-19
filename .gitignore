@@ -242,3 +242,6 @@ cython_debug/
 #.idea/
 
 ".env"
+
+# macOS
+.DS_Store
